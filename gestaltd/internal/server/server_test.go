@@ -5351,11 +5351,22 @@ func TestAuthorizationManagedSubjectsAPI(t *testing.T) {
 	}})
 
 	pluginDefs := map[string]*config.ProviderEntry{
-		"discover-manual-svc": {AuthorizationPolicy: "discover_manual_policy"},
-		"manual-svc":          {AuthorizationPolicy: "manual_policy"},
-		"oauth-svc":           {AuthorizationPolicy: "oauth_policy"},
-		"open-svc":            {AuthorizationPolicy: "open_policy"},
-		"svc":                 {AuthorizationPolicy: "svc_policy"},
+		"discover-manual-svc": {
+			AuthorizationPolicy: "discover_manual_policy",
+			Auth:                &config.ConnectionAuthDef{Type: providermanifestv1.AuthTypeManual},
+		},
+		"manual-svc": {
+			AuthorizationPolicy: "manual_policy",
+			Auth:                &config.ConnectionAuthDef{Type: providermanifestv1.AuthTypeManual},
+		},
+		"oauth-svc": {
+			AuthorizationPolicy: "oauth_policy",
+			Connections: map[string]*config.ConnectionDef{
+				testDefaultConnection: oauthConnectionDef(nil),
+			},
+		},
+		"open-svc": {AuthorizationPolicy: "open_policy"},
+		"svc":      {AuthorizationPolicy: "svc_policy"},
 	}
 	baseAuthz, err := newTestAuthorizer(config.AuthorizationConfig{
 		Policies: map[string]config.SubjectPolicyDef{
@@ -15861,17 +15872,36 @@ func TestStartIntegrationOAuth(t *testing.T) {
 	var auditBuf bytes.Buffer
 	stub := &stubIntegrationWithAuthURL{
 		StubIntegration: coretesting.StubIntegration{N: "slack"},
-		authURL:         "https://slack.com/oauth/v2/authorize",
+		authURL:         "https://{rest_host}/oauth/v2/authorize",
+		connectionParams: map[string]core.ConnectionParamDef{
+			"rest_host": {Default: "provider.example.com"},
+		},
 	}
 
 	handler := &testOAuthHandler{
-		authorizationBaseURLVal: "https://slack.com/oauth/v2/authorize",
+		authorizationBaseURLVal: "https://{rest_host}/oauth/v2/authorize",
 	}
 
 	ts := newTestServer(t, func(cfg *server.Config) {
 		cfg.Providers = testutil.NewProviderRegistry(t, stub)
-		cfg.DefaultConnection = map[string]string{"slack": testDefaultConnection}
-		cfg.ConnectionAuth = testConnectionAuth("slack", handler)
+		cfg.DefaultConnection = map[string]string{"slack": "workspace"}
+		cfg.ConnectionAuth = func() map[string]map[string]bootstrap.OAuthHandler {
+			return map[string]map[string]bootstrap.OAuthHandler{
+				"slack": {"workspace": handler},
+			}
+		}
+		cfg.AppDefs = map[string]*config.ProviderEntry{
+			"slack": {
+				Connections: map[string]*config.ConnectionDef{
+					"workspace": {
+						Auth: config.ConnectionAuthDef{Type: providermanifestv1.AuthTypeOAuth2},
+						ConnectionParams: map[string]config.ConnectionParamDef{
+							"rest_host": {Default: "workspace.example.com"},
+						},
+					},
+				},
+			},
+		}
 		cfg.AuditSink = invocation.NewSlogAuditSink(&auditBuf)
 		cfg.Services = testutil.NewStubServices(t)
 	})
@@ -15908,6 +15938,9 @@ func TestStartIntegrationOAuth(t *testing.T) {
 	if parsedURL.Query().Get("state") != result["state"] {
 		t.Fatal("expected auth URL state to match returned state")
 	}
+	if parsedURL.Host != "workspace.example.com" {
+		t.Fatalf("expected named connection auth host, got %q", parsedURL.Host)
+	}
 
 	var auditRecord map[string]any
 	if err := json.Unmarshal(auditBuf.Bytes(), &auditRecord); err != nil {
@@ -15916,18 +15949,34 @@ func TestStartIntegrationOAuth(t *testing.T) {
 	if auditRecord["target_kind"] != "connection" {
 		t.Fatalf("expected audit target_kind connection, got %v", auditRecord["target_kind"])
 	}
-	if auditRecord["target_id"] != "slack/default/default" {
-		t.Fatalf("expected audit target_id slack/default/default, got %v", auditRecord["target_id"])
+	if auditRecord["target_id"] != "slack/workspace/default" {
+		t.Fatalf("expected audit target_id slack/workspace/default, got %v", auditRecord["target_id"])
 	}
-	if auditRecord["target_name"] != "default/default" {
-		t.Fatalf("expected audit target_name default/default, got %v", auditRecord["target_name"])
+	if auditRecord["target_name"] != "workspace/default" {
+		t.Fatalf("expected audit target_name workspace/default, got %v", auditRecord["target_name"])
 	}
 
 	var invalidAuditBuf bytes.Buffer
 	invalidTS := newTestServer(t, func(cfg *server.Config) {
 		cfg.Providers = testutil.NewProviderRegistry(t, stub)
-		cfg.DefaultConnection = map[string]string{"slack": testDefaultConnection}
-		cfg.ConnectionAuth = testConnectionAuth("slack", handler)
+		cfg.DefaultConnection = map[string]string{"slack": "workspace"}
+		cfg.ConnectionAuth = func() map[string]map[string]bootstrap.OAuthHandler {
+			return map[string]map[string]bootstrap.OAuthHandler{
+				"slack": {"workspace": handler},
+			}
+		}
+		cfg.AppDefs = map[string]*config.ProviderEntry{
+			"slack": {
+				Connections: map[string]*config.ConnectionDef{
+					"workspace": {
+						Auth: config.ConnectionAuthDef{Type: providermanifestv1.AuthTypeOAuth2},
+						ConnectionParams: map[string]config.ConnectionParamDef{
+							"rest_host": {Default: "workspace.example.com"},
+						},
+					},
+				},
+			},
+		}
 		cfg.AuditSink = invocation.NewSlogAuditSink(&invalidAuditBuf)
 		cfg.Services = testutil.NewStubServices(t)
 	})
@@ -15951,8 +16000,8 @@ func TestStartIntegrationOAuth(t *testing.T) {
 	if err := json.Unmarshal(invalidAuditBuf.Bytes(), &invalidAuditRecord); err != nil {
 		t.Fatalf("parsing invalid audit record: %v\nraw: %s", err, invalidAuditBuf.String())
 	}
-	if invalidAuditRecord["target_id"] != "slack/default/default" {
-		t.Fatalf("expected invalid audit target_id slack/default/default, got %v", invalidAuditRecord["target_id"])
+	if invalidAuditRecord["target_id"] != "slack/workspace/default" {
+		t.Fatalf("expected invalid audit target_id slack/workspace/default, got %v", invalidAuditRecord["target_id"])
 	}
 }
 
@@ -16045,12 +16094,12 @@ func TestIntegrationOAuthCallback(t *testing.T) {
 			authURL:         "https://slack.com/oauth/v2/authorize",
 			postConnect:     testSlackPostConnect,
 			connectionParams: map[string]core.ConnectionParamDef{
-				"team_id": {
+				"provider_team_id": {
 					Required: true,
 					From:     "token_response",
 					Field:    "team.id",
 				},
-				"user_id": {
+				"provider_user_id": {
 					Required: true,
 					From:     "token_response",
 					Field:    "authed_user.id",
@@ -16069,8 +16118,33 @@ func TestIntegrationOAuthCallback(t *testing.T) {
 				},
 			}
 			cfg.Providers = testutil.NewProviderRegistry(t, stub)
-			cfg.DefaultConnection = map[string]string{"slack": testDefaultConnection}
-			cfg.ConnectionAuth = testConnectionAuth("slack", handler)
+			cfg.DefaultConnection = map[string]string{"slack": "workspace"}
+			cfg.ConnectionAuth = func() map[string]map[string]bootstrap.OAuthHandler {
+				return map[string]map[string]bootstrap.OAuthHandler{
+					"slack": {"workspace": handler},
+				}
+			}
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"slack": {
+					Connections: map[string]*config.ConnectionDef{
+						"workspace": {
+							Auth: config.ConnectionAuthDef{Type: providermanifestv1.AuthTypeOAuth2},
+							ConnectionParams: map[string]config.ConnectionParamDef{
+								"team_id": {
+									Required: true,
+									From:     "token_response",
+									Field:    "team.id",
+								},
+								"user_id": {
+									Required: true,
+									From:     "token_response",
+									Field:    "authed_user.id",
+								},
+							},
+						},
+					},
+				},
+			}
 			cfg.Services = svc
 			cfg.Authorizer = authz
 			cfg.AuthorizationProvider = authzProvider
@@ -16202,11 +16276,11 @@ func TestIntegrationOAuthCallback(t *testing.T) {
 		if auditRecord["target_kind"] != "connection" {
 			t.Fatalf("expected audit target_kind connection, got %v", auditRecord["target_kind"])
 		}
-		if auditRecord["target_id"] != "slack/default/default" {
-			t.Fatalf("expected audit target_id slack/default/default, got %v", auditRecord["target_id"])
+		if auditRecord["target_id"] != "slack/workspace/default" {
+			t.Fatalf("expected audit target_id slack/workspace/default, got %v", auditRecord["target_id"])
 		}
-		if auditRecord["target_name"] != "default/default" {
-			t.Fatalf("expected audit target_name default/default, got %v", auditRecord["target_name"])
+		if auditRecord["target_name"] != "workspace/default" {
+			t.Fatalf("expected audit target_name workspace/default, got %v", auditRecord["target_name"])
 		}
 	})
 
@@ -16279,6 +16353,13 @@ func TestIntegrationOAuthCallback(t *testing.T) {
 			cfg.Providers = testutil.NewProviderRegistry(t, prov)
 			cfg.DefaultConnection = map[string]string{"pagerduty": testDefaultConnection}
 			cfg.ConnectionAuth = testConnectionAuth("pagerduty", handler)
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"pagerduty": {
+					Connections: map[string]*config.ConnectionDef{
+						testDefaultConnection: oauthConnectionDef(nil),
+					},
+				},
+			}
 			cfg.Services = svc
 			cfg.Authorizer = authz
 			cfg.AuthorizationProvider = authzProvider
@@ -16422,6 +16503,13 @@ func TestIntegrationOAuthCallback(t *testing.T) {
 			cfg.Providers = testutil.NewProviderRegistry(t, stub)
 			cfg.DefaultConnection = map[string]string{"slack": testDefaultConnection}
 			cfg.ConnectionAuth = testConnectionAuth("slack", handler)
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"slack": {
+					Connections: map[string]*config.ConnectionDef{
+						testDefaultConnection: oauthConnectionDef(slackConnectionParams()),
+					},
+				},
+			}
 			cfg.Services = svc
 			cfg.Authorizer = authz
 			cfg.AuthorizationProvider = authzProvider
@@ -16630,6 +16718,13 @@ func TestIntegrationOAuthCallback(t *testing.T) {
 			cfg.Providers = testutil.NewProviderRegistry(t, stub)
 			cfg.DefaultConnection = map[string]string{"slack": testDefaultConnection}
 			cfg.ConnectionAuth = testConnectionAuth("slack", handler)
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"slack": {
+					Connections: map[string]*config.ConnectionDef{
+						testDefaultConnection: oauthConnectionDef(slackConnectionParams()),
+					},
+				},
+			}
 			cfg.Services = svc
 			cfg.Authorizer = authz
 			cfg.AuthorizationProvider = authzProvider
@@ -18979,6 +19074,13 @@ func TestIntegrationOAuthCallback_PKCEUsesVerifier(t *testing.T) {
 		cfg.Providers = testutil.NewProviderRegistry(t, stub)
 		cfg.DefaultConnection = map[string]string{"gitlab": testDefaultConnection}
 		cfg.ConnectionAuth = testConnectionAuth("gitlab", handler)
+		cfg.AppDefs = map[string]*config.ProviderEntry{
+			"gitlab": {
+				Connections: map[string]*config.ConnectionDef{
+					testDefaultConnection: oauthConnectionDef(nil),
+				},
+			},
+		}
 		cfg.Services = testutil.NewStubServices(t)
 	})
 	testutil.CloseOnCleanup(t, ts)
@@ -19885,6 +19987,27 @@ type stubManualProvider struct {
 
 func (s *stubManualProvider) AuthTypes() []string { return []string{"manual"} }
 
+func manualAppDef(params map[string]config.ConnectionParamDef) *config.ProviderEntry {
+	return &config.ProviderEntry{
+		Auth:             &config.ConnectionAuthDef{Type: providermanifestv1.AuthTypeManual},
+		ConnectionParams: params,
+	}
+}
+
+func oauthConnectionDef(params map[string]config.ConnectionParamDef) *config.ConnectionDef {
+	return &config.ConnectionDef{
+		Auth:             config.ConnectionAuthDef{Type: providermanifestv1.AuthTypeOAuth2},
+		ConnectionParams: params,
+	}
+}
+
+func slackConnectionParams() map[string]config.ConnectionParamDef {
+	return map[string]config.ConnectionParamDef{
+		"team_id": {Required: true, From: "token_response", Field: "team.id"},
+		"user_id": {Required: true, From: "token_response", Field: "authed_user.id"},
+	}
+}
+
 type stubNilAuthTypesProvider struct {
 	coretesting.StubIntegration
 }
@@ -20010,6 +20133,9 @@ func TestConnectManual(t *testing.T) {
 				StubIntegration: coretesting.StubIntegration{N: "manual-svc"},
 			})
 			cfg.DefaultConnection = map[string]string{"manual-svc": config.AppConnectionName}
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"manual-svc": manualAppDef(nil),
+			}
 			cfg.AuditSink = invocation.NewSlogAuditSink(&auditBuf)
 			cfg.Services = svc
 		})
@@ -20154,13 +20280,15 @@ func TestConnectManual(t *testing.T) {
 				stubManualProvider: stubManualProvider{
 					StubIntegration: coretesting.StubIntegration{N: "manual-svc"},
 				},
-				connectionParams: map[string]core.ConnectionParamDef{
-					"team_id": {Required: true},
-					"user_id": {Required: true},
-				},
 				postConnect: testSlackPostConnect,
 			})
 			cfg.DefaultConnection = map[string]string{"manual-svc": config.AppConnectionName}
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"manual-svc": manualAppDef(map[string]config.ConnectionParamDef{
+					"team_id": {Required: true},
+					"user_id": {Required: true},
+				}),
+			}
 			cfg.Services = svc
 			cfg.Authorizer = authz
 			cfg.AuthorizationProvider = authzProvider
@@ -20222,13 +20350,15 @@ func TestConnectManual(t *testing.T) {
 				stubManualProvider: stubManualProvider{
 					StubIntegration: coretesting.StubIntegration{N: "manual-svc"},
 				},
-				connectionParams: map[string]core.ConnectionParamDef{
-					"team_id": {Required: true},
-					"user_id": {Required: true},
-				},
 				postConnect: testSlackPostConnect,
 			})
 			cfg.DefaultConnection = map[string]string{"manual-svc": config.AppConnectionName}
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"manual-svc": manualAppDef(map[string]config.ConnectionParamDef{
+					"team_id": {Required: true},
+					"user_id": {Required: true},
+				}),
+			}
 			cfg.Services = svc
 			cfg.Authorizer = authz
 			cfg.AuthorizationProvider = authzProvider
@@ -20317,13 +20447,15 @@ func TestConnectManual(t *testing.T) {
 				stubManualProvider: stubManualProvider{
 					StubIntegration: coretesting.StubIntegration{N: "manual-svc"},
 				},
-				connectionParams: map[string]core.ConnectionParamDef{
-					"team_id": {Required: true},
-					"user_id": {Required: true},
-				},
 				postConnect: testSlackPostConnect,
 			})
 			cfg.DefaultConnection = map[string]string{"manual-svc": config.AppConnectionName}
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"manual-svc": manualAppDef(map[string]config.ConnectionParamDef{
+					"team_id": {Required: true},
+					"user_id": {Required: true},
+				}),
+			}
 			cfg.Services = svc
 			cfg.Authorizer = authz
 			cfg.AuthorizationProvider = authzProvider
@@ -20407,13 +20539,15 @@ func TestConnectManual(t *testing.T) {
 				stubManualProvider: stubManualProvider{
 					StubIntegration: coretesting.StubIntegration{N: "manual-svc"},
 				},
-				connectionParams: map[string]core.ConnectionParamDef{
-					"team_id": {Required: true},
-					"user_id": {Required: true},
-				},
 				postConnect: testSlackPostConnect,
 			})
 			cfg.DefaultConnection = map[string]string{"manual-svc": config.AppConnectionName}
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"manual-svc": manualAppDef(map[string]config.ConnectionParamDef{
+					"team_id": {Required: true},
+					"user_id": {Required: true},
+				}),
+			}
 			cfg.Services = svc
 		})
 		testutil.CloseOnCleanup(t, ts)
@@ -20495,6 +20629,9 @@ func TestConnectManual(t *testing.T) {
 				},
 			})
 			cfg.DefaultConnection = map[string]string{"manual-svc": config.AppConnectionName}
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"manual-svc": manualAppDef(nil),
+			}
 			cfg.Services = svc
 			cfg.AuditSink = auditSink
 		})
@@ -20708,7 +20845,7 @@ func TestConnectManual(t *testing.T) {
 			cfg.Providers = testutil.NewProviderRegistry(t, prov)
 			cfg.DefaultConnection = map[string]string{"manual-svc": config.AppConnectionName}
 			cfg.AppDefs = map[string]*config.ProviderEntry{
-				"manual-svc": {},
+				"manual-svc": manualAppDef(nil),
 			}
 			cfg.AuditSink = invocation.NewSlogAuditSink(&auditBuf)
 			cfg.Services = testutil.NewStubServices(t)
@@ -20752,7 +20889,7 @@ func TestConnectManual(t *testing.T) {
 			cfg.Providers = testutil.NewProviderRegistry(t, prov)
 			cfg.DefaultConnection = map[string]string{"manual-svc": config.AppConnectionName}
 			cfg.AppDefs = map[string]*config.ProviderEntry{
-				"manual-svc": {},
+				"manual-svc": manualAppDef(nil),
 			}
 			cfg.Services = testutil.NewStubServices(t)
 		})
@@ -20818,7 +20955,12 @@ func TestConnectManual(t *testing.T) {
 			cfg.Providers = testutil.NewProviderRegistry(t, prov)
 			cfg.DefaultConnection = map[string]string{"manual-svc": config.AppConnectionName}
 			cfg.AppDefs = map[string]*config.ProviderEntry{
-				"manual-svc": {},
+				"manual-svc": manualAppDef(map[string]config.ConnectionParamDef{
+					"tenant": {
+						Required:    true,
+						Description: "Tenant slug",
+					},
+				}),
 			}
 			cfg.Services = svc
 		})
@@ -20895,7 +21037,12 @@ func TestConnectManual(t *testing.T) {
 			cfg.Providers = testutil.NewProviderRegistry(t, prov)
 			cfg.DefaultConnection = map[string]string{"manual-svc": config.AppConnectionName}
 			cfg.AppDefs = map[string]*config.ProviderEntry{
-				"manual-svc": {},
+				"manual-svc": manualAppDef(map[string]config.ConnectionParamDef{
+					"tenant": {
+						Required:    true,
+						Description: "Tenant slug",
+					},
+				}),
 			}
 			cfg.Services = svc
 		})
@@ -20937,6 +21084,114 @@ func TestConnectManual(t *testing.T) {
 			"workspace": "alpha",
 		}) {
 			t.Fatalf("metadata = %+v", metadata)
+		}
+	})
+
+	t.Run("named connection params are accepted and defaulted", func(t *testing.T) {
+		t.Parallel()
+
+		svc := testutil.NewStubServices(t)
+		ts := newTestServer(t, func(cfg *server.Config) {
+			cfg.Providers = testutil.NewProviderRegistry(t, &stubManualProviderWithCapabilities{
+				stubManualProvider: stubManualProvider{
+					StubIntegration: coretesting.StubIntegration{N: "named-manual"},
+				},
+				connectionParams: map[string]core.ConnectionParamDef{
+					"provider_only": {Default: "provider-default"},
+				},
+			})
+			cfg.DefaultConnection = map[string]string{"named-manual": "workspace"}
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"named-manual": {
+					Connections: map[string]*config.ConnectionDef{
+						"workspace": {
+							Auth: config.ConnectionAuthDef{Type: providermanifestv1.AuthTypeManual},
+							ConnectionParams: map[string]config.ConnectionParamDef{
+								"tenant":    {Required: true},
+								"rest_host": {Default: "workspace.example.com"},
+							},
+						},
+					},
+				},
+			}
+			cfg.Services = svc
+		})
+		testutil.CloseOnCleanup(t, ts)
+
+		body := bytes.NewBufferString(`{"integration":"named-manual","connection":"workspace","credential":"my-api-key","connectionParams":{"tenant":"acme"}}`)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/auth/connect-manual", body)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(resp.Body)
+			t.Fatalf("status = %d, want 200: %s", resp.StatusCode, body)
+		}
+
+		u, _ := svc.Users.FindOrCreateUser(context.Background(), "anonymous@gestalt")
+		tokens, _ := svc.ExternalCredentials.ListCredentials(context.Background(), principal.UserSubjectID(u.ID))
+		if len(tokens) != 1 {
+			t.Fatalf("stored credentials = %d, want 1", len(tokens))
+		}
+		var metadata map[string]string
+		if err := json.Unmarshal([]byte(tokens[0].MetadataJSON), &metadata); err != nil {
+			t.Fatalf("unmarshal metadata: %v", err)
+		}
+		if !reflect.DeepEqual(metadata, map[string]string{
+			"tenant":    "acme",
+			"rest_host": "workspace.example.com",
+		}) {
+			t.Fatalf("metadata = %+v", metadata)
+		}
+	})
+
+	t.Run("named connection integration rejects undeclared explicit connection", func(t *testing.T) {
+		t.Parallel()
+
+		ts := newTestServer(t, func(cfg *server.Config) {
+			cfg.Providers = testutil.NewProviderRegistry(t, &stubManualProviderWithCapabilities{
+				stubManualProvider: stubManualProvider{
+					StubIntegration: coretesting.StubIntegration{N: "named-manual"},
+				},
+			})
+			cfg.DefaultConnection = map[string]string{"named-manual": "workspace"}
+			cfg.AppDefs = map[string]*config.ProviderEntry{
+				"named-manual": {
+					Connections: map[string]*config.ConnectionDef{
+						"workspace": {
+							Auth: config.ConnectionAuthDef{Type: providermanifestv1.AuthTypeManual},
+							ConnectionParams: map[string]config.ConnectionParamDef{
+								"tenant": {Required: true},
+							},
+						},
+					},
+				},
+			}
+			cfg.Services = testutil.NewStubServices(t)
+		})
+		testutil.CloseOnCleanup(t, ts)
+
+		body := bytes.NewBufferString(`{"integration":"named-manual","connection":"bogus","credential":"my-api-key"}`)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/auth/connect-manual", body)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusBadRequest {
+			body, _ := io.ReadAll(resp.Body)
+			t.Fatalf("status = %d, want 400: %s", resp.StatusCode, body)
+		}
+		var result map[string]string
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+			t.Fatalf("decoding: %v", err)
+		}
+		if result["error"] != `connection "bogus" is not configured for integration "named-manual"` {
+			t.Fatalf("error = %q", result["error"])
 		}
 	})
 }
@@ -21062,6 +21317,14 @@ func TestStartOAuth_MultiConnection_SelectsByConnectionName(t *testing.T) {
 					"conn-b": connBHandler,
 				},
 			}
+		}
+		cfg.AppDefs = map[string]*config.ProviderEntry{
+			"multi": {
+				Connections: map[string]*config.ConnectionDef{
+					"conn-a": oauthConnectionDef(nil),
+					"conn-b": oauthConnectionDef(nil),
+				},
+			},
 		}
 		cfg.Services = testutil.NewStubServices(t)
 	})
@@ -21203,6 +21466,14 @@ func TestOAuthCallback_UsesStateConnection(t *testing.T) {
 					"conn-b": handler,
 				},
 			}
+		}
+		cfg.AppDefs = map[string]*config.ProviderEntry{
+			"multi": {
+				Connections: map[string]*config.ConnectionDef{
+					"conn-a": oauthConnectionDef(nil),
+					"conn-b": oauthConnectionDef(nil),
+				},
+			},
 		}
 		cfg.Services = testutil.NewStubServices(t)
 	})
@@ -23352,6 +23623,17 @@ func TestConnectManual_MultiCredential(t *testing.T) {
 					StubIntegration: coretesting.StubIntegration{N: "multi-key-svc"},
 				}
 			},
+			pluginDefs: map[string]*config.ProviderEntry{
+				"multi-key-svc": {
+					Auth: &config.ConnectionAuthDef{
+						Type: providermanifestv1.AuthTypeManual,
+						Credentials: []config.CredentialFieldDef{
+							{Name: "api_key", Label: "API Key"},
+							{Name: "app_key", Label: "Application Key"},
+						},
+					},
+				},
+			},
 			wantTokenData: map[string]string{
 				"api_key": "k1",
 				"app_key": "k2",
@@ -23491,9 +23773,6 @@ func TestConnectManual_TokenExchange(t *testing.T) {
 				stubManualProvider: stubManualProvider{
 					StubIntegration: coretesting.StubIntegration{N: "looker-like"},
 				},
-				connectionParams: map[string]core.ConnectionParamDef{
-					"account_id": {From: "token_response", Field: "account.id", Required: true},
-				},
 			})
 			cfg.DefaultConnection = map[string]string{"looker-like": config.AppConnectionName}
 			cfg.AppDefs = map[string]*config.ProviderEntry{
@@ -23508,6 +23787,9 @@ func TestConnectManual_TokenExchange(t *testing.T) {
 							{Name: "client_id", Label: "Client ID"},
 							{Name: "client_secret", Label: "Client Secret"},
 						},
+					},
+					ConnectionParams: map[string]config.ConnectionParamDef{
+						"account_id": {From: "token_response", Field: "account.id", Required: true},
 					},
 				},
 			}

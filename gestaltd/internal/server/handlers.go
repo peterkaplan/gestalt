@@ -534,8 +534,8 @@ func resolveRequestedInstance(w http.ResponseWriter, requested string) (string, 
 	return instance, true
 }
 
-func resolveConnectionParams(w http.ResponseWriter, prov core.Provider, provided map[string]string) (map[string]string, bool) {
-	connParams, err := validateConnectionParams(prov.ConnectionParamDefs(), provided)
+func resolveConnectionParams(w http.ResponseWriter, defs map[string]core.ConnectionParamDef, provided map[string]string) (map[string]string, bool) {
+	connParams, err := validateConnectionParams(defs, provided)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, false
