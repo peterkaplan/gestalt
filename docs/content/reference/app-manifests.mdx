@@ -197,6 +197,14 @@ GraphQL surfaces expose a raw GraphQL passthrough immediately. When `allowedOper
 | `url`        | string | URL of the upstream MCP server.     |
 | `connection` | string | Connection name used for MCP calls. |
 
+MCP surfaces are exposed through Gestalt's `/mcp` endpoint and through the generic
+REST facade as `POST /api/v1/{app}/{operation}` operations.
+The REST facade hides MCP tools that locally declare `_connection` or `_instance`
+inputs, because those names are reserved HTTP selectors. External JSON Schema
+`$ref` targets are not fetched for this check, so a tool with only an external
+input schema remains visible unless local schema siblings declare a reserved
+selector.
+
 #### `spec.surfaces.rest`
 
 | Field        | Type                | Purpose                                                                           |

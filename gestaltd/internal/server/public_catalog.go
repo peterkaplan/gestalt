@@ -10,6 +10,7 @@ import (
 	"github.com/valon-technologies/gestalt/server/internal/config"
 	declarative "github.com/valon-technologies/gestalt/server/services/apps/declarative"
 	"github.com/valon-technologies/gestalt/server/services/invocation"
+	"github.com/valon-technologies/gestalt/server/services/invocation/mcphttp"
 )
 
 type operationConnectionProjection struct {
@@ -26,9 +27,10 @@ func (s *Server) publicHTTPOperations(integration string, prov core.Provider, op
 		if !catalog.OperationVisibleByDefault(op) {
 			continue
 		}
-		if invocation.OperationTransport(op) == catalog.TransportMCPPassthrough {
+		if !mcphttp.VisibleOnHTTP(op) {
 			continue
 		}
+		op = mcphttp.ProjectCatalogOperation(op)
 		projected, ok := s.projectPublicOperation(prov, op, projector, hasProjector)
 		if !ok {
 			continue

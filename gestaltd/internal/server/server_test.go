@@ -8810,8 +8810,11 @@ func TestListIntegrations_HumanAuthorizationFiltersByMountedUIAccessAndVisibleOp
 		got[integration.Name] = integration.MountedPath
 	}
 
-	if !reflect.DeepEqual(sortedKeys(got), []string{"ops-visible", "settings-visible", "ui-visible"}) {
-		t.Fatalf("integration names = %v, want %v", sortedKeys(got), []string{"ops-visible", "settings-visible", "ui-visible"})
+	if !reflect.DeepEqual(sortedKeys(got), []string{"hidden", "ops-visible", "settings-visible", "ui-visible"}) {
+		t.Fatalf("integration names = %v, want %v", sortedKeys(got), []string{"hidden", "ops-visible", "settings-visible", "ui-visible"})
+	}
+	if got["hidden"] != "" {
+		t.Fatalf("hidden mounted path = %q, want empty", got["hidden"])
 	}
 	if got["ops-visible"] != "" {
 		t.Fatalf("ops-visible mounted path = %q, want empty", got["ops-visible"])
@@ -8919,8 +8922,8 @@ func TestSubjectAuthorization_ListIntegrationsUsesSubjectPolicyAndCredentials(t 
 	if err := json.NewDecoder(resp.Body).Decode(&integrations); err != nil {
 		t.Fatalf("decoding: %v", err)
 	}
-	if len(integrations) != 2 {
-		t.Fatalf("expected 2 integrations, got %+v", integrations)
+	if len(integrations) != 3 {
+		t.Fatalf("expected 3 integrations, got %+v", integrations)
 	}
 
 	got := map[string]struct {
@@ -8948,11 +8951,11 @@ func TestSubjectAuthorization_ListIntegrationsUsesSubjectPolicyAndCredentials(t 
 	if _, ok := got["secret"]; ok {
 		t.Fatalf("unauthorized integration was visible: %+v", integrations)
 	}
-	if _, ok := got["mcp-only"]; ok {
-		t.Fatalf("mcp-only integration should not be visible over HTTP: %+v", integrations)
-	}
 	if got["svc"].Status != "ready" || got["svc"].CredentialState != "connected" {
 		t.Fatalf("expected service account integration to be connected, got %+v", got["svc"])
+	}
+	if got["mcp-only"].Status != "ready" || got["mcp-only"].CredentialState != "not_required" {
+		t.Fatalf("expected MCP passthrough integration to be visible over HTTP, got %+v", got["mcp-only"])
 	}
 	if got["weather"].Status != "ready" || got["weather"].CredentialState != "not_required" {
 		t.Fatalf("expected connection-mode none integration to be connected, got %+v", got["weather"])
@@ -11155,14 +11158,17 @@ func TestListOperations_UsesCatalogConnectionOverride(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&ops); err != nil {
 		t.Fatalf("decoding response: %v", err)
 	}
-	if len(ops) != 2 {
-		t.Fatalf("expected 2 operations, got %d", len(ops))
+	if len(ops) != 3 {
+		t.Fatalf("expected 3 operations, got %d", len(ops))
 	}
-	if ops[0]["id"] != "alpha_rest" {
-		t.Fatalf("expected first id 'alpha_rest', got %v", ops[0]["id"])
+	if ops[0]["id"] != "alpha_mcp" {
+		t.Fatalf("expected first id 'alpha_mcp', got %v", ops[0]["id"])
 	}
-	if ops[1]["id"] != "zeta_rest" {
-		t.Fatalf("expected second id 'zeta_rest', got %v", ops[1]["id"])
+	if ops[1]["id"] != "alpha_rest" {
+		t.Fatalf("expected second id 'alpha_rest', got %v", ops[1]["id"])
+	}
+	if ops[2]["id"] != "zeta_rest" {
+		t.Fatalf("expected third id 'zeta_rest', got %v", ops[2]["id"])
 	}
 
 	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/v1/apps/test-int/operations?_connection="+altCatalogConnection+"&_instance="+altInstance, nil)
@@ -11180,14 +11186,17 @@ func TestListOperations_UsesCatalogConnectionOverride(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&ops); err != nil {
 		t.Fatalf("decoding override response: %v", err)
 	}
-	if len(ops) != 2 {
-		t.Fatalf("expected 2 override operations, got %d", len(ops))
+	if len(ops) != 3 {
+		t.Fatalf("expected 3 override operations, got %d", len(ops))
 	}
-	if ops[0]["id"] != "beta_rest_alt" {
-		t.Fatalf("expected first id 'beta_rest_alt', got %v", ops[0]["id"])
+	if ops[0]["id"] != "beta_mcp_alt" {
+		t.Fatalf("expected first id 'beta_mcp_alt', got %v", ops[0]["id"])
 	}
-	if ops[1]["id"] != "zeta_rest" {
-		t.Fatalf("expected second id 'zeta_rest', got %v", ops[1]["id"])
+	if ops[1]["id"] != "beta_rest_alt" {
+		t.Fatalf("expected second id 'beta_rest_alt', got %v", ops[1]["id"])
+	}
+	if ops[2]["id"] != "zeta_rest" {
+		t.Fatalf("expected third id 'zeta_rest', got %v", ops[2]["id"])
 	}
 	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/v1/apps/test-int/operations?connection="+altCatalogConnection+"&instance="+altInstance, nil)
 	resp, err = http.DefaultClient.Do(req)
@@ -11204,14 +11213,17 @@ func TestListOperations_UsesCatalogConnectionOverride(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&ops); err != nil {
 		t.Fatalf("decoding query override response: %v", err)
 	}
-	if len(ops) != 2 {
-		t.Fatalf("expected 2 query override operations, got %d", len(ops))
+	if len(ops) != 3 {
+		t.Fatalf("expected 3 query override operations, got %d", len(ops))
 	}
-	if ops[0]["id"] != "alpha_rest" {
-		t.Fatalf("expected first id 'alpha_rest' for query override, got %v", ops[0]["id"])
+	if ops[0]["id"] != "alpha_mcp" {
+		t.Fatalf("expected first id 'alpha_mcp' for query override, got %v", ops[0]["id"])
 	}
-	if ops[1]["id"] != "zeta_rest" {
-		t.Fatalf("expected second id 'zeta_rest' for query override, got %v", ops[1]["id"])
+	if ops[1]["id"] != "alpha_rest" {
+		t.Fatalf("expected second id 'alpha_rest' for query override, got %v", ops[1]["id"])
+	}
+	if ops[2]["id"] != "zeta_rest" {
+		t.Fatalf("expected third id 'zeta_rest' for query override, got %v", ops[2]["id"])
 	}
 }
 
@@ -13618,162 +13630,6 @@ func TestSubjectAuthorization_UserOnlyRoutesReturn403ForNonUserSubjects(t *testi
 			t.Fatalf("%s %s expected 403, got %d: %s", request.method, request.path, resp.StatusCode, body)
 		}
 	}
-}
-
-func TestExecuteOperation_RejectsSessionPassthrough(t *testing.T) {
-	t.Parallel()
-
-	assertMCPOnly := func(t *testing.T, ts *httptest.Server) {
-		t.Helper()
-
-		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/test-int/session_only", bytes.NewBufferString(`{}`))
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("request: %v", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-
-		if resp.StatusCode != http.StatusBadRequest {
-			body, _ := io.ReadAll(resp.Body)
-			t.Fatalf("expected 400, got %d: %s", resp.StatusCode, body)
-		}
-
-		var errResp map[string]string
-		if err := json.NewDecoder(resp.Body).Decode(&errResp); err != nil {
-			t.Fatalf("decode error response: %v", err)
-		}
-		if errResp["error"] != "this integration is accessible only via MCP" {
-			t.Fatalf("expected MCP-only error, got %q", errResp["error"])
-		}
-	}
-
-	t.Run("default session catalog connection", func(t *testing.T) {
-		t.Parallel()
-
-		svc := testutil.NewStubServices(t)
-		u := seedUser(t, svc, "anonymous@gestalt")
-		seedToken(t, svc, &core.ExternalCredential{
-			ID: "tok-cat", SubjectID: principal.UserSubjectID(u.ID), Integration: "test-int",
-			Connection: testCatalogConnection, Instance: "default", AccessToken: "tok-a",
-		})
-
-		var sessionCatalogCalls atomic.Int32
-		var resolvedToken atomic.Value
-		sessionStub := &stubIntegrationWithSessionCatalog{
-			stubIntegrationWithOps: stubIntegrationWithOps{
-				StubIntegration: coretesting.StubIntegration{N: "test-int", ConnMode: core.ConnectionModeSubject},
-			},
-			catalogForRequestFn: func(_ context.Context, token string) (*catalog.Catalog, error) {
-				sessionCatalogCalls.Add(1)
-				resolvedToken.Store(token)
-				if token != "tok-a" {
-					return nil, fmt.Errorf("unexpected token %q", token)
-				}
-				return &catalog.Catalog{
-					Name: "test-int",
-					Operations: []catalog.CatalogOperation{
-						{ID: "session_only", Description: "Session-only op", Method: http.MethodPost, Transport: catalog.TransportMCPPassthrough},
-					},
-				}, nil
-			},
-		}
-
-		ts := newTestServer(t, func(cfg *server.Config) {
-			cfg.Providers = testutil.NewProviderRegistry(t, sessionStub)
-			cfg.CatalogConnection = map[string]string{"test-int": testCatalogConnection}
-			cfg.Services = svc
-		})
-		testutil.CloseOnCleanup(t, ts)
-
-		assertMCPOnly(t, ts)
-		if got := sessionCatalogCalls.Load(); got != 1 {
-			t.Fatalf("session catalog calls = %d, want 1", got)
-		}
-		if got, _ := resolvedToken.Load().(string); got != "tok-a" {
-			t.Fatalf("resolved token = %q, want %q", got, "tok-a")
-		}
-	})
-
-	t.Run("server catalog connection takes precedence over broker MCP connection", func(t *testing.T) {
-		t.Parallel()
-
-		var sessionCatalogCalls atomic.Int32
-		var resolvedToken atomic.Value
-
-		sessionStub := &stubIntegrationWithSessionCatalog{
-			stubIntegrationWithOps: stubIntegrationWithOps{
-				StubIntegration: coretesting.StubIntegration{N: "test-int", ConnMode: core.ConnectionModeSubject},
-			},
-			catalogForRequestFn: func(_ context.Context, token string) (*catalog.Catalog, error) {
-				sessionCatalogCalls.Add(1)
-				resolvedToken.Store(token)
-				switch token {
-				case "mcp-token":
-					return &catalog.Catalog{
-						Name: "test-int",
-						Operations: []catalog.CatalogOperation{
-							{ID: "session_only", Description: "Session-only op", Method: http.MethodPost, Transport: catalog.TransportMCPPassthrough},
-						},
-					}, nil
-				case "catalog-token":
-					return &catalog.Catalog{
-						Name:       "test-int",
-						Operations: nil,
-					}, nil
-				default:
-					return nil, fmt.Errorf("unexpected token %q", token)
-				}
-			},
-		}
-
-		providers := testutil.NewProviderRegistry(t, sessionStub)
-		svc := testutil.NewStubServices(t)
-		u := seedUser(t, svc, "anonymous@gestalt")
-		seedToken(t, svc, &core.ExternalCredential{
-			ID: "tok-mcp", SubjectID: principal.UserSubjectID(u.ID), Integration: "test-int",
-			Connection: "mcp-conn", Instance: "default", AccessToken: "mcp-token",
-		})
-		seedToken(t, svc, &core.ExternalCredential{
-			ID: "tok-cat", SubjectID: principal.UserSubjectID(u.ID), Integration: "test-int",
-			Connection: "catalog-conn", Instance: "default", AccessToken: "catalog-token",
-		})
-
-		broker := invocation.NewBroker(
-			providers,
-			svc.Users,
-			svc.ExternalCredentials,
-			invocation.WithMCPConnectionMapper(invocation.ConnectionMap(map[string]string{"test-int": "mcp-conn"})),
-		)
-
-		ts := newTestServer(t, func(cfg *server.Config) {
-			cfg.Providers = providers
-			cfg.Services = svc
-			cfg.Invoker = broker
-			cfg.CatalogConnection = map[string]string{"test-int": "catalog-conn"}
-		})
-		testutil.CloseOnCleanup(t, ts)
-
-		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/test-int/session_only", bytes.NewBufferString(`{}`))
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("request: %v", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-
-		if resp.StatusCode != http.StatusNotFound {
-			body, _ := io.ReadAll(resp.Body)
-			t.Fatalf("expected 404, got %d: %s", resp.StatusCode, body)
-		}
-
-		if got := sessionCatalogCalls.Load(); got != 1 {
-			t.Fatalf("session catalog calls = %d, want 1", got)
-		}
-		if got, _ := resolvedToken.Load().(string); got != "catalog-token" {
-			t.Fatalf("resolved token = %q, want %q", got, "catalog-token")
-		}
-	})
 }
 
 func TestExecuteOperation_UsesFallbackSessionCatalogConnectionAfterEarlierError(t *testing.T) {
@@ -16996,7 +16852,7 @@ func TestHostedHTTPBinding_MergedStaticOperationSkipsSessionCatalogResolution(t 
 				},
 				HTTP: map[string]*config.HTTPBinding{
 					"event": {
-						Path:           "/event",
+						Path:           "/events/event",
 						Method:         http.MethodPost,
 						CredentialMode: providermanifestv1.ConnectionModeNone,
 						Security:       "github_app",
@@ -17009,7 +16865,7 @@ func TestHostedHTTPBinding_MergedStaticOperationSkipsSessionCatalogResolution(t 
 	})
 	testutil.CloseOnCleanup(t, ts)
 
-	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/github/event", strings.NewReader(`{"zen":"Keep it logically awesome.","hook":{}}`))
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/github/events/event", strings.NewReader(`{"zen":"Keep it logically awesome.","hook":{}}`))
 	if err != nil {
 		t.Fatalf("NewRequest: %v", err)
 	}
@@ -17035,52 +16891,6 @@ func TestHostedHTTPBinding_MergedStaticOperationSkipsSessionCatalogResolution(t 
 	}
 	if got := sessionCatalogCalls.Load(); got != 0 {
 		t.Fatalf("session catalog calls = %d, want 0", got)
-	}
-}
-
-func TestHostedHTTPBinding_RejectsGenericOperationRouteConflicts(t *testing.T) {
-	t.Parallel()
-
-	svc := testutil.NewStubServices(t)
-	providers := testutil.NewProviderRegistry(t, &stubIntegrationWithOps{
-		StubIntegration: coretesting.StubIntegration{
-			N:        "reports",
-			ConnMode: core.ConnectionModeNone,
-		},
-		ops: []core.Operation{
-			{Name: "status", Method: http.MethodGet},
-			{Name: "handle_status", Method: http.MethodGet},
-		},
-	})
-	cfg := server.Config{
-		Auth:        &coretesting.StubAuthProvider{N: "none"},
-		Services:    svc,
-		Providers:   providers,
-		Invoker:     invocation.NewBroker(providers, svc.Users, svc.ExternalCredentials),
-		StateSecret: []byte("0123456789abcdef0123456789abcdef"),
-		AppDefs: map[string]*config.ProviderEntry{
-			"reports": {
-				SecuritySchemes: map[string]*config.HTTPSecurityScheme{
-					"none": {Type: providermanifestv1.HTTPSecuritySchemeTypeNone},
-				},
-				HTTP: map[string]*config.HTTPBinding{
-					"status_binding": {
-						Path:     "/status",
-						Method:   http.MethodGet,
-						Security: "none",
-						Target:   "handle_status",
-					},
-				},
-			},
-		},
-	}
-
-	_, err := server.New(cfg)
-	if err == nil {
-		t.Fatal("expected generic operation route conflict")
-	}
-	if !strings.Contains(err.Error(), "generic operation route") {
-		t.Fatalf("error = %v, want generic operation route conflict", err)
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/valon-technologies/gestalt/server/services/apps/registry"
 	"github.com/valon-technologies/gestalt/server/services/authorization"
 	"github.com/valon-technologies/gestalt/server/services/identity/principal"
+	"github.com/valon-technologies/gestalt/server/services/invocation/mcphttp"
 	"github.com/valon-technologies/gestalt/server/services/observability/metricutil"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -288,10 +289,6 @@ func (b *Broker) Invoke(ctx context.Context, p *principal.Principal, providerNam
 	metricTransport = metricutil.AttrValue(transport)
 	span.SetAttributes(attrTransport.String(metricTransport))
 
-	if transport == catalog.TransportMCPPassthrough && InvocationSurfaceFromContext(ctx) == InvocationSurfaceHTTP {
-		return fail(core.ErrMCPOnly)
-	}
-
 	operationConnection := resolvedConnection
 	if strings.TrimSpace(conn) != "" {
 		if operationConnection == "" {
@@ -339,7 +336,12 @@ func (b *Broker) Invoke(ctx context.Context, p *principal.Principal, providerNam
 		if err != nil {
 			return fail(err)
 		}
-		opResult, err := toolResultToOperationResult(toolResult)
+		var opResult *core.OperationResult
+		if InvocationSurfaceFromContext(ctx) == InvocationSurfaceHTTP {
+			opResult, err = toolResultToMCPHTTPOperationResult(toolResult)
+		} else {
+			opResult, err = toolResultToOperationResult(toolResult)
+		}
 		if err != nil {
 			return fail(fmt.Errorf("%w: converting tool result: %v", ErrInternal, err))
 		}
@@ -576,6 +578,17 @@ func toolResultToOperationResult(result *mcpgo.CallToolResult) (*core.OperationR
 		return nil, err
 	}
 
+	return &core.OperationResult{Status: http.StatusOK, Headers: headers, Body: body}, nil
+}
+
+func toolResultToMCPHTTPOperationResult(result *mcpgo.CallToolResult) (*core.OperationResult, error) {
+	headers := http.Header{}
+	headers.Set("Content-Type", mcphttp.ContentType)
+
+	body, err := mcphttp.MarshalToolResultEnvelope(result)
+	if err != nil {
+		return nil, err
+	}
 	return &core.OperationResult{Status: http.StatusOK, Headers: headers, Body: body}, nil
 }
 

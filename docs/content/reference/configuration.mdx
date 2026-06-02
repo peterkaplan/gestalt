@@ -265,6 +265,8 @@ apps:
     surfaces:
       openapi:
         baseUrl: https://api.github.com
+      mcp:
+        url: https://mcp.github.example.com/mcp
     connections:
       api:
         mode: subject
@@ -278,3 +280,15 @@ apps:
         auth:
           type: mcp_oauth
 ```
+
+MCP surfaces expose upstream MCP tools through both Gestalt's `/mcp` endpoint and
+the generic REST facade. `GET /api/v1/apps/{app}/operations` lists MCP tools as
+POST operations with `transport: mcp-passthrough`, and clients invoke them at
+`POST /api/v1/{app}/{operation}`. Responses use the MCP `CallToolResult` envelope.
+Dynamic MCP tool catalog discovery is cached per provider, connection, instance,
+and token digest; catalog changes may take up to 60 seconds to appear.
+Tools that declare `_connection` or `_instance` in local catalog parameters or
+local JSON Schema input properties are hidden from the REST facade because those
+names are reserved for Gestalt HTTP selectors. Gestalt does not fetch external
+JSON Schema `$ref` targets for this check; external refs remain visible unless
+the local schema also declares a reserved selector name.

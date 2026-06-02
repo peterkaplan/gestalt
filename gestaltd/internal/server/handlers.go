@@ -21,6 +21,7 @@ import (
 	"github.com/valon-technologies/gestalt/server/services/apps/apiexec"
 	"github.com/valon-technologies/gestalt/server/services/identity/principal"
 	"github.com/valon-technologies/gestalt/server/services/invocation"
+	"github.com/valon-technologies/gestalt/server/services/invocation/mcphttp"
 	"github.com/valon-technologies/gestalt/server/services/observability/metricutil"
 
 	"google.golang.org/grpc/codes"
@@ -28,8 +29,8 @@ import (
 )
 
 const defaultTokenInstance = "default"
-const httpInstanceParam = "_instance"
-const httpConnectionParam = "_connection"
+const httpInstanceParam = mcphttp.InstanceParam
+const httpConnectionParam = mcphttp.ConnectionParam
 
 const cliStatePrefix = "cli:"
 const maxPort = 65535
@@ -728,6 +729,14 @@ func (s *Server) executeOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	if !catalog.OperationVisibleByDefault(opMeta) {
 		s.writeInvocationError(w, r, providerName, operationName, invocation.ErrOperationNotFound)
+		return
+	}
+	if err := mcphttp.ValidateInvocation(opMeta, r.Method); errors.Is(err, mcphttp.ErrNotVisible) {
+		s.writeInvocationError(w, r, providerName, operationName, invocation.ErrOperationNotFound)
+		return
+	} else if errors.Is(err, mcphttp.ErrMethodNotAllowed) {
+		w.Header().Set("Allow", mcphttp.Method)
+		writeError(w, http.StatusMethodNotAllowed, "MCP operations require POST")
 		return
 	}
 	if err := s.validatePublicOperationInvocation(providerName, prov, opMeta, params, connection); err != nil {
