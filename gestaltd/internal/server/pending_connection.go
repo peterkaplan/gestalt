@@ -308,7 +308,12 @@ func (s *Server) authorizePendingConnection(w http.ResponseWriter, r *http.Reque
 			subjectID = principal.UserSubjectID(p.UserID)
 		}
 		if subjectID != state.Credential.SubjectID {
-			if !s.authorizeManagedSubjectPendingConnection(r.Context(), p, state.Credential.SubjectID) {
+			if _, err := canonicalServiceAccountSubjectID(state.Credential.SubjectID); err == nil {
+				if err := s.authorizeServiceAccountCredentialManagement(r.Context(), p, state.Credential.SubjectID); err != nil {
+					writeError(w, http.StatusForbidden, err.Error())
+					return nil, false
+				}
+			} else {
 				writeError(w, http.StatusNotFound, "pending connection not found")
 				return nil, false
 			}
